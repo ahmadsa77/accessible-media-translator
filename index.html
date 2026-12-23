@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مترجم الوسائط الميسّر — الإصدار 0.1.5</title>
+<title>مترجم الوسائط الميسّر — الإصدار 0.1.6</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8;margin:0;padding:1rem;max-width:56rem;margin-inline:auto}
 h1{font-size:1.6rem} button,input,select{font:inherit;padding:.55rem .9rem;margin:.25rem}
@@ -23,7 +23,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <header>
 <h1>مترجم الوسائط الميسّر</h1>
 <p>الصق رابط فيديو يوتيوب، فيُشغَّل هنا وتُقرأ ترجمته سطرًا سطرًا متزامنة مع قارئ الشاشة.</p>
-<p class="mut">إصدار المترجم: <span id="version">0.1.5</span></p>
+<p class="mut">إصدار المترجم: <span id="version">0.1.6</span></p>
 </header>
 <main>
 <section aria-labelledby="openH">
@@ -32,7 +32,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=...">
 <button type="button" id="pasteBtn">لصق</button>
 <button type="button" id="loadBtn">تشغيل الفيديو</button>
-<p class="mut">ملاحظة خصوصية: جلب الترجمة يتم عبر وسيط خاص بالمشروع يمرّ عبره معرّف الفيديو فقط، لأن يوتيوب لا يسلّم نص الترجمة للمتصفح مباشرة. وإذا لم توجد ترجمة عربية أصلية، تُرسل أسطر الترجمة الإنجليزية لخدمة ترجمة آلية لتعريبها.</p>
+<p class="mut">ملاحظة خصوصية: جلب الترجمة يتم عبر وسيط خاص بالمشروع يمرّ عبره معرّف الفيديو فقط، لأن يوتيوب لا يسلّم نص الترجمة للمتصفح مباشرة. وإذا لم توجد ترجمة عربية أصلية، تُرسل أسطر الترجمة الأصلية أيًا كانت لغتها لخدمة ترجمة آلية لتعريبها.</p>
 </section>
 <p id="status" role="status">جاهز. الصق رابط فيديو يوتيوب ثم اضغط «تشغيل الفيديو».</p>
 <div id="progressWrap" hidden>
@@ -104,7 +104,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 </main>
 <script>
 "use strict";
-var VERSION="0.1.5";
+var VERSION="0.1.6";
 function $(id){return document.getElementById(id)}
 function extractVideoId(input){
   if(!input)return null;
@@ -176,8 +176,11 @@ function applyCaptions(data,wantLang){
   currentIdx=-1;
   $("transcript").textContent=lines.map(function(l){return "["+fmtTime(l.start)+"] "+l.text}).join("\n");
   var langName=data.language==="ar"?"العربية":(data.language==="en"?"الإنجليزية":data.language);
-  if(data.machineTranslated)
-    announce("لا توجد ترجمة عربية أصلية لهذا الفيديو، فتُرجمت الترجمة الإنجليزية آليًا إلى العربية: "+lines.length+" سطرًا. ستُعلن الأسطر متزامنة أثناء التشغيل، ويمكنك التبديل للإنجليزية الأصلية من قائمة لغة الترجمة.");
+  if(data.machineTranslated){
+    var srcNames={en:"الإنجليزية",de:"الألمانية",fr:"الفرنسية",es:"الإسبانية",it:"الإيطالية",pt:"البرتغالية",ru:"الروسية",tr:"التركية",ur:"الأردية",hi:"الهندية",ja:"اليابانية",ko:"الكورية",zh:"الصينية",nl:"الهولندية",pl:"البولندية",id:"الإندونيسية",fa:"الفارسية"};
+    var srcName=srcNames[data.translatedFrom]||data.translatedFrom||"الأصلية";
+    announce("لا توجد ترجمة عربية أصلية لهذا الفيديو، فتُرجمت الترجمة "+srcName+" آليًا إلى العربية: "+lines.length+" سطرًا. ستُعلن الأسطر متزامنة أثناء التشغيل، ويمكنك التبديل للترجمة الأصلية من قائمة لغة الترجمة.");
+  }
   else if(wantLang&&data.language&&data.language.indexOf(wantLang)!==0)
     announce("لم تتوفر الترجمة باللغة المطلوبة، فحُمّلت الترجمة "+langName+": "+lines.length+" سطرًا. يمكنك تغيير اللغة من قائمة لغة الترجمة.");
   else
@@ -224,14 +227,27 @@ function captionRoutes(id,lang){
     {name:"مصدر ثانٍ مباشرة",url:"https://youtubetextconverter.com/api/public/v1/transcript?url="+id+"&format=json&lang="+encodeURIComponent(lang),parse:function(j){return normalizeDirect(j,lang)}}
   ];
 }
+var wrongLangFallback=null;
 function tryRoutes(id,lang,idx){
   var routes=captionRoutes(id,lang);
-  if(idx>=routes.length)return Promise.reject({kind:"unreachable"});
+  if(idx===0)wrongLangFallback=null;
+  if(idx>=routes.length){
+    if(wrongLangFallback)return Promise.resolve(wrongLangFallback);
+    return Promise.reject({kind:"unreachable"});
+  }
   var r=routes[idx];
   setProgress(10+idx*20,false);
   return fetchJson(r.url,60000).then(function(res){
     var data=res.json?r.parse(res.json):null;
-    if(data&&data.segments&&data.segments.length)return data;
+    if(data&&data.segments&&data.segments.length){
+      // لا نقبل لغة غير المطلوبة قبل تجربة بقية المسارات (قد تترجمها آليًا).
+      if(lang&&data.language&&data.language.indexOf(lang)!==0){
+        if(!wrongLangFallback)wrongLangFallback=data;
+        lastTechErrors.push(r.name+": لغة "+data.language+" بدل "+lang);
+        return tryRoutes(id,lang,idx+1);
+      }
+      return data;
+    }
     if(data&&data.error==="no_captions")throw {kind:"none"};
     lastTechErrors.push(r.name+": HTTP "+res.status+(data&&data.error?" "+data.error:" بلا بيانات"));
     return tryRoutes(id,lang,idx+1);
