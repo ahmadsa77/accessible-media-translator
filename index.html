@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مترجم الوسائط الميسّر — الإصدار 0.1</title>
+<title>مترجم الوسائط الميسّر — الإصدار 0.1.1</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8;margin:0;padding:1rem;max-width:56rem;margin-inline:auto}
 h1{font-size:1.6rem} button,input,select{font:inherit;padding:.55rem .9rem;margin:.25rem}
@@ -23,7 +23,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <header>
 <h1>مترجم الوسائط الميسّر</h1>
 <p>الصق رابط فيديو يوتيوب، فيُشغَّل هنا وتُقرأ ترجمته سطرًا سطرًا متزامنة مع قارئ الشاشة.</p>
-<p class="mut">إصدار المترجم: <span id="version">0.1</span></p>
+<p class="mut">إصدار المترجم: <span id="version">0.1.1</span></p>
 </header>
 <main>
 <section aria-labelledby="openH">
@@ -31,7 +31,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <label for="url">رابط الفيديو</label><br>
 <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.youtube.com/watch?v=...">
 <button type="button" id="loadBtn">تشغيل الفيديو</button>
-<p class="mut">ملاحظة خصوصية: جلب الترجمة يتم من يوتيوب مباشرة، وإذا منع المتصفح ذلك تُستخدم خدمة وسيطة عامة يمرّ عبرها معرّف الفيديو فقط.</p>
+<p class="mut">ملاحظة خصوصية: جلب الترجمة يتم عبر وسيط خاص بالمشروع يمرّ عبره معرّف الفيديو فقط، لأن يوتيوب لا يسلّم نص الترجمة للمتصفح مباشرة.</p>
 </section>
 <p id="status" role="status">جاهز. الصق رابط فيديو يوتيوب ثم اضغط «تشغيل الفيديو».</p>
 <p id="error" role="alert" hidden></p>
@@ -93,7 +93,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 </main>
 <script>
 "use strict";
-var VERSION="0.1";
+var VERSION="0.1.1";
 function $(id){return document.getElementById(id)}
 function extractVideoId(input){
   if(!input)return null;
@@ -135,68 +135,71 @@ var player=null,playerReady=false,currentId=null,lines=[],currentIdx=-1,announce
 function announce(msg){var el=$("srAnnounce");el.textContent="";setTimeout(function(){el.textContent=msg},60);$("status").textContent=msg}
 function showError(msg){var e=$("error");e.textContent=msg;e.hidden=false;announce(msg)}
 function clearError(){$("error").hidden=true;$("error").textContent=""}
-function fetchText(url){
-  var attempts=[url,
-    "https://api.allorigins.win/raw?url="+encodeURIComponent(url),
-    "https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(url),
-    "https://corsproxy.io/?url="+encodeURIComponent(url)];
-  var i=0;
-  function next(){
-    if(i>=attempts.length)return Promise.reject(new Error("تعذّر الاتصال بخدمة الترجمة"));
-    var u=attempts[i++];
-    var ctrl=("AbortController" in window)?new AbortController():null;
-    var to=ctrl?setTimeout(function(){ctrl.abort()},12000):null;
-    return fetch(u,ctrl?{signal:ctrl.signal}:undefined).then(function(r){
-      if(to)clearTimeout(to);
-      if(!r.ok)throw new Error("HTTP "+r.status);
-      return r.text();
-    }).then(function(t){
-      if(!t||!t.trim())throw new Error("رد فارغ");
-      return t;
-    }).catch(function(){return next()});
-  }
-  return next();
-}
-function loadCaptions(id){
-  lines=[];currentIdx=-1;
-  $("langSel").innerHTML='<option value="">جارٍ البحث عن الترجمة…</option>';
-  $("transcript").textContent="جارٍ جلب الترجمة…";
-  var listUrl="https://www.youtube.com/api/timedtext?v="+id+"&type=list";
-  return fetchText(listUrl).then(function(xml){
-    var tracks=parseTrackList(xml);
-    if(!tracks.length)throw new Error("no-tracks");
-    tracks.sort(function(a,b){
-      function rank(t){return t.lang.indexOf("ar")===0?0:(t.lang.indexOf("en")===0?1:2)}
-      return rank(a)-rank(b)||((a.kind==="asr")-(b.kind==="asr"));
+var CAPTIONS_WORKER="https://accessible-media-translator-captions.ahmad-sahly7007.workers.dev/";
+function fetchJson(url,ms){
+  var ctrl=("AbortController" in window)?new AbortController():null;
+  var to=ctrl?setTimeout(function(){ctrl.abort()},ms||45000):null;
+  return fetch(url,ctrl?{signal:ctrl.signal}:undefined).then(function(r){
+    if(to)clearTimeout(to);
+    return r.text().then(function(t){
+      var j=null;try{j=JSON.parse(t)}catch(e){}
+      return {status:r.status,json:j};
     });
-    var sel=$("langSel");sel.innerHTML="";
-    tracks.forEach(function(t,i){
-      var o=document.createElement("option");
-      o.value=JSON.stringify(t);
-      o.textContent=t.label+" ("+t.lang+")"+(t.kind==="asr"?" — تلقائية":"");
-      sel.appendChild(o);
-    });
-    announce("وجدت "+tracks.length+" مسار ترجمة. اخترت: "+sel.options[0].textContent);
-    return loadTrack(id,tracks[0]);
-  }).catch(function(err){
-    $("langSel").innerHTML='<option value="">— لا ترجمة —</option>';
-    $("transcript").textContent="لا توجد ترجمة متاحة لهذا الفيديو، أو تعذّر جلبها. يمكنك المشاهدة بدون ترجمة، أو تفعيل ترجمة يوتيوب داخل المشغّل.";
-    showError("لا توجد ترجمة متاحة لهذا الفيديو أو تعذّر جلبها ("+(err&&err.message?err.message:err)+"). الفيديو نفسه يعمل.");
   });
 }
-function loadTrack(id,track){
-  var url="https://www.youtube.com/api/timedtext?v="+id+"&lang="+encodeURIComponent(track.lang)+"&fmt=json3";
-  if(track.name)url+="&name="+encodeURIComponent(track.name);
-  if(track.kind)url+="&kind="+encodeURIComponent(track.kind);
-  return fetchText(url).then(function(txt){
-    var data;try{data=JSON.parse(txt)}catch(e){throw new Error("رد الترجمة غير صالح")}
-    lines=parseJson3(data);currentIdx=-1;
-    if(!lines.length)throw new Error("مسار الترجمة فارغ");
-    $("transcript").textContent=lines.map(function(l){return "["+fmtTime(l.start)+"] "+l.text}).join("\n");
-    announce("حُمّلت الترجمة: "+lines.length+" سطرًا. ستُعلن الأسطر متزامنة أثناء التشغيل.");
+function applyCaptions(data,wantLang){
+  var tracks=data.tracks||[];
+  tracks.sort(function(a,b){
+    function rank(t){return t.lang.indexOf("ar")===0?0:(t.lang.indexOf("en")===0?1:2)}
+    return rank(a)-rank(b)||((a.kind==="asr")-(b.kind==="asr"));
+  });
+  var sel=$("langSel");sel.innerHTML="";
+  tracks.forEach(function(t){
+    var o=document.createElement("option");
+    o.value=t.lang;
+    o.textContent=t.label+" ("+t.lang+")"+(t.kind==="asr"?" — تلقائية":"");
+    if(t.lang===data.language)o.selected=true;
+    sel.appendChild(o);
+  });
+  lines=(data.segments||[]).map(function(x){return {start:x.start,end:x.end,text:String(x.text||"").replace(/\s+/g," ").trim()}}).filter(function(x){return x.text});
+  currentIdx=-1;
+  $("transcript").textContent=lines.map(function(l){return "["+fmtTime(l.start)+"] "+l.text}).join("\n");
+  var langName=data.language==="ar"?"العربية":(data.language==="en"?"الإنجليزية":data.language);
+  if(wantLang&&data.language&&data.language.indexOf(wantLang)!==0)
+    announce("لم تتوفر الترجمة باللغة المطلوبة، فحُمّلت الترجمة "+langName+": "+lines.length+" سطرًا. يمكنك تغيير اللغة من قائمة لغة الترجمة.");
+  else
+    announce("حُمّلت الترجمة "+langName+": "+lines.length+" سطرًا، ووجدت "+tracks.length+" مسار ترجمة. ستُعلن الأسطر متزامنة أثناء التشغيل.");
+}
+function loadCaptions(id,wantLang,retried){
+  lines=[];currentIdx=-1;
+  if(!wantLang){$("langSel").innerHTML='<option value="">جارٍ البحث عن الترجمة…</option>'}
+  $("transcript").textContent="جارٍ جلب الترجمة…";
+  var url=CAPTIONS_WORKER+"?v="+id+(wantLang?"&lang="+encodeURIComponent(wantLang):"");
+  return fetchJson(url).then(function(res){
+    var data=res.json;
+    if(data&&data.segments&&data.segments.length){applyCaptions(data,wantLang);return}
+    if(data&&data.error==="no_captions")throw {kind:"none"};
+    if(data&&data.error==="fetch_failed")throw {kind:"failed",tracks:data.tracks||[],hasArabic:data.hasArabic};
+    if(data&&data.error==="no_captions_or_unreachable")throw {kind:"unreachable"};
+    throw {kind:"failed"};
   }).catch(function(err){
-    lines=[];$("transcript").textContent="تعذّر تحميل مسار الترجمة المختار.";
-    showError("تعذّر تحميل مسار الترجمة ("+(err&&err.message?err.message:err)+"). جرّب لغة أخرى من قائمة لغة الترجمة.");
+    if(err&&err.kind==="none"){
+      $("langSel").innerHTML='<option value="">— لا ترجمة —</option>';
+      $("transcript").textContent="هذا الفيديو لا توجد له ترجمة أصلًا. يمكنك المشاهدة بدون ترجمة.";
+      showError("هذا الفيديو لا توجد له ترجمة أصلًا. الفيديو نفسه يعمل.");
+    }else if(err&&err.kind==="failed"&&err.tracks&&err.tracks.length){
+      var sel=$("langSel");sel.innerHTML="";
+      err.tracks.forEach(function(t){var o=document.createElement("option");o.value=t.lang;o.textContent=t.label+" ("+t.lang+")";sel.appendChild(o)});
+      $("transcript").textContent="توجد مسارات ترجمة لهذا الفيديو لكن تعذّر جلب نصها الآن. اختر لغة من القائمة لإعادة المحاولة.";
+      showError("توجد ترجمة لهذا الفيديو لكن تعذّر جلب نصها الآن (فشل اتصال بخدمة الترجمة). جرّب اختيار لغة من قائمة لغة الترجمة أو أعد المحاولة بعد قليل. الفيديو نفسه يعمل.");
+    }else if(!retried){
+      announce("تعذّر جلب الترجمة، أعيد المحاولة تلقائيًا…");
+      setTimeout(function(){loadCaptions(id,wantLang,true)},3000);
+    }else{
+      $("langSel").innerHTML='<option value="">— تعذّر الجلب —</option>';
+      $("transcript").textContent="تعذّر الاتصال بخدمة الترجمة الآن. أعد المحاولة بعد قليل.";
+      showError("تعذّر الاتصال بخدمة الترجمة الآن، فلا نعرف إن كان للفيديو ترجمة. أعد المحاولة بعد قليل. الفيديو نفسه يعمل.");
+    }
   });
 }
 function ensureApi(){
@@ -268,7 +271,7 @@ $("copyBtn").addEventListener("click",function(){
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(link).then(function(){announce("نُسخ رابط الفيديو.")},function(){announce("تعذّر النسخ. الرابط: "+link)});
   else announce("الرابط: "+link);
 });
-$("langSel").addEventListener("change",function(){if(currentId&&this.value)loadTrack(currentId,JSON.parse(this.value))});
+$("langSel").addEventListener("change",function(){if(currentId&&this.value)loadCaptions(currentId,this.value)});
 $("announceBtn").addEventListener("click",function(){
   announceOn=!announceOn;this.setAttribute("aria-pressed",String(announceOn));
   this.textContent="إعلان الأسطر: "+(announceOn?"يعمل":"متوقف");
