@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مترجم الوسائط الميسّر — الإصدار 0.1.1</title>
+<title>مترجم الوسائط الميسّر — الإصدار 0.1.2</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8;margin:0;padding:1rem;max-width:56rem;margin-inline:auto}
 h1{font-size:1.6rem} button,input,select{font:inherit;padding:.55rem .9rem;margin:.25rem}
@@ -23,7 +23,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <header>
 <h1>مترجم الوسائط الميسّر</h1>
 <p>الصق رابط فيديو يوتيوب، فيُشغَّل هنا وتُقرأ ترجمته سطرًا سطرًا متزامنة مع قارئ الشاشة.</p>
-<p class="mut">إصدار المترجم: <span id="version">0.1.1</span></p>
+<p class="mut">إصدار المترجم: <span id="version">0.1.2</span></p>
 </header>
 <main>
 <section aria-labelledby="openH">
@@ -93,7 +93,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 </main>
 <script>
 "use strict";
-var VERSION="0.1.1";
+var VERSION="0.1.2";
 function $(id){return document.getElementById(id)}
 function extractVideoId(input){
   if(!input)return null;
@@ -173,8 +173,10 @@ function applyCaptions(data,wantLang){
 function loadCaptions(id,wantLang,retried){
   lines=[];currentIdx=-1;
   if(!wantLang){$("langSel").innerHTML='<option value="">جارٍ البحث عن الترجمة…</option>'}
-  $("transcript").textContent="جارٍ جلب الترجمة…";
-  var url=CAPTIONS_WORKER+"?v="+id+(wantLang?"&lang="+encodeURIComponent(wantLang):"");
+  var attempt=(retried||0)+1;
+  $("transcript").textContent="جارٍ جلب الترجمة… المحاولة "+attempt+" من 3";
+  announce("جارٍ جلب الترجمة، المحاولة "+attempt+" من 3. قد يستغرق ذلك ثواني.");
+  var url=CAPTIONS_WORKER+"?v="+id+"&lang="+encodeURIComponent(wantLang||"ar");
   return fetchJson(url).then(function(res){
     var data=res.json;
     if(data&&data.segments&&data.segments.length){applyCaptions(data,wantLang);return}
@@ -192,9 +194,11 @@ function loadCaptions(id,wantLang,retried){
       err.tracks.forEach(function(t){var o=document.createElement("option");o.value=t.lang;o.textContent=t.label+" ("+t.lang+")";sel.appendChild(o)});
       $("transcript").textContent="توجد مسارات ترجمة لهذا الفيديو لكن تعذّر جلب نصها الآن. اختر لغة من القائمة لإعادة المحاولة.";
       showError("توجد ترجمة لهذا الفيديو لكن تعذّر جلب نصها الآن (فشل اتصال بخدمة الترجمة). جرّب اختيار لغة من قائمة لغة الترجمة أو أعد المحاولة بعد قليل. الفيديو نفسه يعمل.");
-    }else if(!retried){
-      announce("تعذّر جلب الترجمة، أعيد المحاولة تلقائيًا…");
-      setTimeout(function(){loadCaptions(id,wantLang,true)},3000);
+    }else if((retried||0)<2){
+      var waitMs=[3000,8000][retried||0];
+      announce("تعذّر جلب الترجمة في المحاولة "+((retried||0)+1)+"، أعيد المحاولة تلقائيًا بعد "+(waitMs/1000)+" ثوانٍ…");
+      $("transcript").textContent="تعذّرت المحاولة، أعيد الجلب تلقائيًا…";
+      setTimeout(function(){loadCaptions(id,wantLang,(retried||0)+1)},waitMs);
     }else{
       $("langSel").innerHTML='<option value="">— تعذّر الجلب —</option>';
       $("transcript").textContent="تعذّر الاتصال بخدمة الترجمة الآن. أعد المحاولة بعد قليل.";
