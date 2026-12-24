@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مترجم الوسائط الميسّر — الإصدار 0.1.6</title>
+<title>مترجم الوسائط الميسّر — الإصدار 0.1.7</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8;margin:0;padding:1rem;max-width:56rem;margin-inline:auto}
 h1{font-size:1.6rem} button,input,select{font:inherit;padding:.55rem .9rem;margin:.25rem}
@@ -23,7 +23,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <header>
 <h1>مترجم الوسائط الميسّر</h1>
 <p>الصق رابط فيديو يوتيوب، فيُشغَّل هنا وتُقرأ ترجمته سطرًا سطرًا متزامنة مع قارئ الشاشة.</p>
-<p class="mut">إصدار المترجم: <span id="version">0.1.6</span></p>
+<p class="mut">إصدار المترجم: <span id="version">0.1.7</span></p>
 </header>
 <main>
 <section aria-labelledby="openH">
@@ -104,7 +104,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 </main>
 <script>
 "use strict";
-var VERSION="0.1.6";
+var VERSION="0.1.7";
 function $(id){return document.getElementById(id)}
 function extractVideoId(input){
   if(!input)return null;
@@ -237,7 +237,7 @@ function tryRoutes(id,lang,idx){
   }
   var r=routes[idx];
   setProgress(10+idx*20,false);
-  return fetchJson(r.url,60000).then(function(res){
+  return fetchJson(r.url,110000).then(function(res){
     var data=res.json?r.parse(res.json):null;
     if(data&&data.segments&&data.segments.length){
       // لا نقبل لغة غير المطلوبة قبل تجربة بقية المسارات (قد تترجمها آليًا).
@@ -269,7 +269,7 @@ function loadCaptions(id,wantLang,focusFlow){
   return tryRoutes(id,lastCapLang,0).then(function(data){
     stopProgress(true);showTech();
     applyCaptions(data,wantLang);
-    if(pendingPlay){pendingPlay=false;if(playerReady&&player)player.playVideo()}
+    if(pendingPlay){pendingPlay=false;startPlayback()}
     if(focusFlow)setTimeout(function(){$("playBtn").focus()},700);
   }).catch(function(err){
     stopProgress(false);showTech();
@@ -287,6 +287,18 @@ function loadCaptions(id,wantLang,focusFlow){
     $("retryCapBtn").focus();
   });
 }
+function startPlayback(){
+  if(!playerReady||!player){pendingPlay=true;ensureApi();return}
+  try{player.playVideo()}catch(e){}
+  var tries=0;
+  var iv=setInterval(function(){
+    tries++;
+    var st=-1;try{st=player.getPlayerState()}catch(e){}
+    if(st===1){clearInterval(iv);return}
+    if(tries<=3){try{player.playVideo()}catch(e){}}
+    else{clearInterval(iv);announce("الترجمة جاهزة، لكن المتصفح منع التشغيل التلقائي. أنت الآن على زر تشغيل / إيقاف، اضغطه لبدء الفيديو.");$("playBtn").focus()}
+  },1500);
+}
 function ensureApi(){
   if(apiLoaded)return;apiLoaded=true;
   var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";document.head.appendChild(s);
@@ -294,7 +306,7 @@ function ensureApi(){
 window.onYouTubeIframeAPIReady=function(){
   player=new YT.Player("player",{height:"100%",width:"100%",
     playerVars:{rel:0,playsinline:1,cc_load_policy:1},
-    events:{onReady:function(){playerReady=true;if(pendingId){var id=pendingId;pendingId=null;playVideo(id)}},
+    events:{onReady:function(){playerReady=true;if(pendingId){var id=pendingId;pendingId=null;if(currentId===id&&lines.length){if(player.cueVideoById)player.cueVideoById(id);startPlayback()}else playVideo(id)}},
       onStateChange:function(e){
         if(e.data===YT.PlayerState.PLAYING){announce("يعمل الفيديو الآن.");startSync()}
         else if(e.data===YT.PlayerState.PAUSED)announce("توقف الفيديو مؤقتًا.");
@@ -307,7 +319,7 @@ window.onYouTubeIframeAPIReady=function(){
 };
 function playVideo(id){
   currentId=id;clearError();
-  if(!playerReady){pendingId=id;ensureApi();announce("جارٍ تجهيز المشغّل…");return}
+  if(!playerReady){pendingId=id;pendingPlay=true;ensureApi();announce("جارٍ تجهيز المشغّل وجلب الترجمة…");loadCaptions(id,null,true);return}
   pendingPlay=true;
   if(player.cueVideoById)player.cueVideoById(id);else player.loadVideoById(id);
   if(player.pauseVideo)player.pauseVideo();
@@ -340,22 +352,37 @@ function jumpLine(dir){
   announce("السطر "+(idx+1)+" من "+lines.length+"، عند "+fmtTime(lines[idx].start)+": "+lines[idx].text);
   $("currentLine").focus();
 }
-$("pasteBtn").addEventListener("click",function(){
-  function manual(){var u=$("url");u.focus();u.select&&u.select();announce("تعذّر اللصق التلقائي. أنت الآن في حقل رابط الفيديو، الصق يدويًا ثم اضغط تشغيل الفيديو.")}
+function applyPasted(t){
+  t=(t||"").trim();if(!t)return false;
+  $("url").value=t;
+  if(extractVideoId(t)){announce("لُصق رابط الفيديو من الحافظة. أنت الآن على زر تشغيل الفيديو.");$("loadBtn").focus();return true}
+  $("url").focus();announce("لُصق النص من الحافظة، لكنه لا يبدو رابط يوتيوب صالحًا.");return true;
+}
+function tryAutoPaste(silent){
+  if($("url").value.trim())return;
   if(navigator.clipboard&&navigator.clipboard.readText){
     navigator.clipboard.readText().then(function(t){
-      t=(t||"").trim();
-      if(!t){manual();return}
-      $("url").value=t;
-      if(extractVideoId(t)){announce("لُصق رابط الفيديو من الحافظة. أنت الآن على زر تشغيل الفيديو.");$("loadBtn").focus()}
-      else{$("url").focus();announce("لُصق النص من الحافظة، لكنه لا يبدو رابط يوتيوب صالحًا.");}
-    },manual);
-  }else manual();
-});
+      if(t&&extractVideoId(t))applyPasted(t);
+      else if(!silent)manualPaste();
+    },function(){if(!silent)manualPaste()});
+  }else if(!silent)manualPaste();
+}
+function manualPaste(){
+  var u=$("url");u.focus();
+  var ok=false;try{ok=document.execCommand&&document.execCommand("paste")}catch(e){}
+  setTimeout(function(){
+    if(extractVideoId(u.value)){announce("لُصق رابط الفيديو. أنت الآن على زر تشغيل الفيديو.");$("loadBtn").focus()}
+    else announce("تعذّر اللصق التلقائي في هذا المتصفح. أنت الآن في حقل رابط الفيديو، الصق يدويًا ثم اضغط تشغيل الفيديو.");
+  },80);
+}
+$("pasteBtn").addEventListener("click",function(){tryAutoPaste(false)});
+var autoPasteTried=false;
+$("url").addEventListener("focus",function(){if(!autoPasteTried){autoPasteTried=true;tryAutoPaste(true)}});
+window.addEventListener("load",function(){tryAutoPaste(true)});
 $("retryCapBtn").addEventListener("click",function(){if(lastCapId)loadCaptions(lastCapId,lastCapLang,true)});
 $("continueNoCapBtn").addEventListener("click",function(){
   pendingPlay=false;$("continueNoCapBtn").hidden=true;
-  if(playerReady&&player){player.playVideo();announce("بدأ التشغيل دون ترجمة.");setTimeout(function(){$("playBtn").focus()},700)}
+  if(playerReady&&player){startPlayback();announce("بدأ التشغيل دون ترجمة.");setTimeout(function(){$("playBtn").focus()},700)}
 });
 $("loadBtn").addEventListener("click",function(){
   var id=extractVideoId($("url").value);
