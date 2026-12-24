@@ -336,9 +336,10 @@ function loadCaptions(id,wantLang,focusFlow){
       // فيديو طويل: نستطلع الوسيط حتى تبلغ الترجمة العربية 50%
       // ثم نبدأ التشغيل ونكمل الباقي في الخلفية بصمت.
       var lastPct=data.percent||0,stalls=0;
+      var startAt=(data.totalLines>600)?50:100;
       setRealProgress(lastPct);
       var wait=function(){
-        if((data.percent||0)>=50||stalls>=5)return Promise.resolve(data);
+        if((data.percent||0)>=startAt||stalls>=5)return Promise.resolve(data);
         var delay=stalls===0?2000:Math.min(30000,6000*Math.pow(2,stalls-1));
         return new Promise(function(r){setTimeout(r,delay)}).then(function(){
           if(token!==bgToken)return data;
