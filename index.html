@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مترجم الوسائط الميسّر — الإصدار 0.1.7</title>
+<title>مترجم الوسائط الميسّر — الإصدار 0.1.8</title>
 <style>
 body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8;margin:0;padding:1rem;max-width:56rem;margin-inline:auto}
 h1{font-size:1.6rem} button,input,select{font:inherit;padding:.55rem .9rem;margin:.25rem}
@@ -23,7 +23,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <header>
 <h1>مترجم الوسائط الميسّر</h1>
 <p>الصق رابط فيديو يوتيوب، فيُشغَّل هنا وتُقرأ ترجمته سطرًا سطرًا متزامنة مع قارئ الشاشة.</p>
-<p class="mut">إصدار المترجم: <span id="version">0.1.7</span></p>
+<p class="mut">إصدار المترجم: <span id="version">0.1.8</span></p>
 </header>
 <main>
 <section aria-labelledby="openH">
@@ -40,6 +40,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 <progress id="capProgress" max="100" value="0" tabindex="-1" aria-label="تقدم جلب الترجمة وترجمتها" style="width:min(30rem,100%)"></progress>
 <span id="capProgressText">0%</span>
 </div>
+<p id="mtStatus" class="mut" aria-hidden="true" hidden></p>
 <div class="row">
 <button type="button" id="retryCapBtn" hidden>إعادة محاولة جلب الترجمة</button>
 <button type="button" id="continueNoCapBtn" hidden>المتابعة والتشغيل دون ترجمة</button>
@@ -104,7 +105,7 @@ button{cursor:pointer} .row{display:flex;flex-wrap:wrap;gap:.25rem;align-items:c
 </main>
 <script>
 "use strict";
-var VERSION="0.1.7";
+var VERSION="0.1.8";
 function $(id){return document.getElementById(id)}
 function extractVideoId(input){
   if(!input)return null;
@@ -158,7 +159,7 @@ function fetchJson(url,ms){
     });
   });
 }
-function applyCaptions(data,wantLang){
+function applyCaptions(data,wantLang,partialStart){
   var tracks=data.tracks||[];
   tracks.sort(function(a,b){
     function rank(t){return t.lang.indexOf("ar")===0?0:(t.lang.indexOf("en")===0?1:2)}
@@ -176,7 +177,10 @@ function applyCaptions(data,wantLang){
   currentIdx=-1;
   $("transcript").textContent=lines.map(function(l){return "["+fmtTime(l.start)+"] "+l.text}).join("\n");
   var langName=data.language==="ar"?"العربية":(data.language==="en"?"الإنجليزية":data.language);
-  if(data.machineTranslated){
+  if(partialStart){
+    announce("بدأ التشغيل. الترجمة العربية اكتملت "+(data.percent||0)+" بالمئة، ويستمر إكمالها أثناء التشغيل.");
+  }
+  else if(data.machineTranslated){
     var srcNames={en:"الإنجليزية",de:"الألمانية",fr:"الفرنسية",es:"الإسبانية",it:"الإيطالية",pt:"البرتغالية",ru:"الروسية",tr:"التركية",ur:"الأردية",hi:"الهندية",ja:"اليابانية",ko:"الكورية",zh:"الصينية",nl:"الهولندية",pl:"البولندية",id:"الإندونيسية",fa:"الفارسية"};
     var srcName=srcNames[data.translatedFrom]||data.translatedFrom||"الأصلية";
     announce("لا توجد ترجمة عربية أصلية لهذا الفيديو، فتُرجمت الترجمة "+srcName+" آليًا إلى العربية: "+lines.length+" سطرًا. ستُعلن الأسطر متزامنة أثناء التشغيل، ويمكنك التبديل للترجمة الأصلية من قائمة لغة الترجمة.");
@@ -257,7 +261,68 @@ function tryRoutes(id,lang,idx){
     return tryRoutes(id,lang,idx+1);
   });
 }
+
+var bgToken=0,bgTimer=null;
+function setRealProgress(pct){
+  if(capProgressTimer){clearInterval(capProgressTimer);capProgressTimer=null}
+  capPct=Math.min(100,pct);
+  $("progressWrap").hidden=false;
+  $("capProgress").value=capPct;
+  $("capProgressText").textContent=capPct+"%";
+  if(capPct-lastAnnouncedPct>=25){lastAnnouncedPct=capPct;announce("تقدم ترجمة المقطع الطويل "+capPct+" بالمئة.")}
+}
+function showMtStatus(pct){
+  var el=$("mtStatus");
+  el.textContent="جارٍ إكمال الترجمة أثناء التشغيل: "+pct+"%";
+  el.hidden=false;
+}
+function hideMtStatus(){$("mtStatus").hidden=true}
+function pollWorker(id,lang){
+  return fetchJson(CAPTIONS_WORKER+"?v="+id+"&lang="+encodeURIComponent(lang),110000).then(function(res){
+    return (res.json&&res.json.segments&&res.json.segments.length)?res.json:null;
+  },function(){return null});
+}
+function mergeCaptions(data){
+  var segs=data.segments||[];
+  for(var i=0;i<segs.length&&i<lines.length;i++){
+    lines[i].text=String(segs[i].text||"").replace(/\s+/g," ").trim()||lines[i].text;
+  }
+  $("transcript").textContent=lines.map(function(l){return "["+fmtTime(l.start)+"] "+l.text}).join("\n");
+}
+// إكمال الترجمة في الخلفية أثناء التشغيل: مؤشر بصري صامت تمامًا،
+// بلا aria-live وبلا إعلانات، إلا إعلان واحد عند الاكتمال الكلي.
+function backgroundComplete(id,lang,data,token){
+  var lastPct=data.percent||0,stalls=0;
+  function step(){
+    if(token!==bgToken)return;
+    pollWorker(id,lang).then(function(d){
+      if(token!==bgToken)return;
+      if(d&&d.progressive){
+        mergeCaptions(d);
+        showMtStatus(d.percent||0);
+        if(d.complete){
+          hideMtStatus();
+          announce("اكتملت الترجمة العربية كاملة: "+lines.length+" سطرًا.");
+          return;
+        }
+        if((d.percent||0)>lastPct){lastPct=d.percent;stalls=0}
+        else stalls++;
+      }else stalls++;
+      if(stalls>=12){
+        $("mtStatus").textContent="توقف إكمال الترجمة عند "+lastPct+"% مؤقتًا، وسيُستكمل عند إعادة المحاولة.";
+        return;
+      }
+      var delay=stalls===0?3000:Math.min(60000,8000*Math.pow(2,stalls-1));
+      bgTimer=setTimeout(step,delay);
+    });
+  }
+  showMtStatus(lastPct);
+  bgTimer=setTimeout(step,3000);
+}
 function loadCaptions(id,wantLang,focusFlow){
+  var token=++bgToken;
+  if(bgTimer){clearTimeout(bgTimer);bgTimer=null}
+  hideMtStatus();
   lastCapId=id;lastCapLang=wantLang||"ar";lastTechErrors=[];
   lines=[];currentIdx=-1;
   $("retryCapBtn").hidden=true;$("continueNoCapBtn").hidden=true;$("techError").hidden=true;
@@ -267,6 +332,36 @@ function loadCaptions(id,wantLang,focusFlow){
   startProgress();
   if(focusFlow)$("capProgress").focus();
   return tryRoutes(id,lastCapLang,0).then(function(data){
+    if(data.progressive&&!data.complete){
+      // فيديو طويل: نستطلع الوسيط حتى تبلغ الترجمة العربية 50%
+      // ثم نبدأ التشغيل ونكمل الباقي في الخلفية بصمت.
+      var lastPct=data.percent||0,stalls=0;
+      setRealProgress(lastPct);
+      var wait=function(){
+        if((data.percent||0)>=50||stalls>=5)return Promise.resolve(data);
+        var delay=stalls===0?2000:Math.min(30000,6000*Math.pow(2,stalls-1));
+        return new Promise(function(r){setTimeout(r,delay)}).then(function(){
+          if(token!==bgToken)return data;
+          return pollWorker(id,lastCapLang);
+        }).then(function(d){
+          if(token!==bgToken)return data;
+          if(d&&d.progressive){
+            data=d;setRealProgress(d.percent||0);
+            if((d.percent||0)>lastPct){lastPct=d.percent;stalls=0}else stalls++;
+            if(d.complete)return data;
+          }else stalls++;
+          return wait();
+        });
+      };
+      return wait().then(function(d){
+        if(token!==bgToken)return;
+        stopProgress(true);showTech();
+        applyCaptions(d,wantLang,!d.complete);
+        if(pendingPlay){pendingPlay=false;startPlayback()}
+        if(focusFlow)setTimeout(function(){$("playBtn").focus()},700);
+        if(!d.complete)backgroundComplete(id,lastCapLang,d,token);
+      });
+    }
     stopProgress(true);showTech();
     applyCaptions(data,wantLang);
     if(pendingPlay){pendingPlay=false;startPlayback()}
