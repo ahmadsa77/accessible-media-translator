@@ -1,5 +1,5 @@
-// Service worker — mt-1.2.1
-var CACHE="app-mt-1.2.1";
+// Service worker — mt-1.2.2
+var CACHE="app-mt-1.2.2";
 var ASSETS=["./","index.html","manifest.webmanifest","icon-192.svg","icon-512.svg"];
 self.addEventListener("install",function(e){e.waitUntil(caches.open(CACHE).then(function(c){return c.addAll(ASSETS)}).then(function(){return self.skipWaiting()}))});
 self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(keys){return Promise.all(keys.filter(function(k){return k!==CACHE}).map(function(k){return caches.delete(k)}))}).then(function(){return self.clients.claim()}))});
